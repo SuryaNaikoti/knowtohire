@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { SectionHeader } from '@/components/public/SectionHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { paymentService } from '@/services/paymentService';
 import { useAuth } from '@/context/AuthContext';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { Check, CreditCard, Loader2, CheckCircle2, Shield } from 'lucide-react';
 
 type CheckoutStep = 'idle' | 'cart' | 'processing' | 'success';
@@ -14,17 +15,65 @@ interface SelectedPlan {
   tier: 'starter' | 'enterprise';
   name: string;
   amountINR: number;
-  billingCycle: 'monthly' | 'annual';
+  billingCycle: 'monthly';
 }
 
 export const PricingPage: React.FC = () => {
-  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('annual');
+  const billingCycle = 'monthly' as const;
+  const [basicPrice, setBasicPrice] = useState<number | null>(null);
+  const [premiumPrice, setPremiumPrice] = useState<number | null>(null);
+  const [isPricingLoading, setIsPricingLoading] = useState(true);
+  const [pricingError, setPricingError] = useState<string | null>(null);
   const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>('idle');
   const [selectedPlan, setSelectedPlan] = useState<SelectedPlan | null>(null);
   const [transactionId, setTransactionId] = useState<string | null>(null);
   const { isAuthenticated, user, profile, role, status, refreshProfile } = useAuth();
 
-  const handleSubscribe = (tier: 'starter' | 'enterprise', amountINR: number) => {
+  useEffect(() => {
+    let mounted = true;
+    const loadPricing = async () => {
+      setIsPricingLoading(true);
+      setPricingError(null);
+      if (!isSupabaseConfigured()) {
+        if (mounted) {
+          setPricingError('Pricing catalog is currently unavailable.');
+          setIsPricingLoading(false);
+        }
+        return;
+      }
+      try {
+        const { data, error } = await supabase
+          .from('pricing_catalog')
+          .select('item_id, price_inr, is_active')
+          .in('item_id', ['sub_starter_monthly', 'sub_enterprise_monthly'])
+          .eq('is_active', true);
+
+        if (!mounted) return;
+        if (error || !data || data.length === 0) {
+          setPricingError('Unable to load current subscription pricing. Please try again later.');
+        } else {
+          const basicRow = data.find((r: any) => r.item_id === 'sub_starter_monthly');
+          const premRow = data.find((r: any) => r.item_id === 'sub_enterprise_monthly');
+          setBasicPrice(basicRow ? Number(basicRow.price_inr) : null);
+          setPremiumPrice(premRow ? Number(premRow.price_inr) : null);
+        }
+      } catch {
+        if (mounted) setPricingError('Unable to load current subscription pricing.');
+      } finally {
+        if (mounted) setIsPricingLoading(false);
+      }
+    };
+    loadPricing();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleSubscribe = (tier: 'starter' | 'enterprise', amountINR: number | null) => {
+    if (amountINR === null || amountINR <= 0) {
+      alert('Subscription pricing is currently unavailable. Please refresh the page.');
+      return;
+    }
     if (!isAuthenticated) {
       window.location.href = '/register?role=employer';
       return;
@@ -41,7 +90,7 @@ export const PricingPage: React.FC = () => {
       return;
     }
 
-    const name = tier === 'starter' ? 'Employer Starter' : 'Enterprise Hiring';
+    const name = tier === 'starter' ? 'Basic' : 'Premium';
     setSelectedPlan({ tier, name, amountINR, billingCycle });
     setCheckoutStep('cart');
   };
@@ -136,25 +185,18 @@ export const PricingPage: React.FC = () => {
           align="center"
         />
 
-        {/* Toggle (Only shown when viewing employer plans) */}
+        {/* Monthly Billing Only Notice (Annual Billing Disabled) */}
         {!isCandidateUser && !isCreatorUser && (
-          <div className="flex justify-center items-center gap-3 mb-12">
-            <span className={`text-xs font-bold ${billingCycle === 'monthly' ? 'text-kth-slate-900' : 'text-kth-slate-500'}`}>
-              Monthly Billing
+          <div className="flex justify-center items-center gap-3 mb-10">
+            <span className="text-xs font-bold text-kth-slate-700 bg-white px-4 py-1.5 rounded-full border border-kth-slate-200 shadow-2xs">
+              Monthly Billing (INR)
             </span>
-            <button
-              onClick={() => setBillingCycle(billingCycle === 'monthly' ? 'annual' : 'monthly')}
-              className="w-12 h-6 rounded-full bg-kth-primary-600 p-1 flex items-center transition-colors cursor-pointer"
-            >
-              <div
-                className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                  billingCycle === 'annual' ? 'translate-x-6' : 'translate-x-0'
-                }`}
-              />
-            </button>
-            <span className={`text-xs font-bold ${billingCycle === 'annual' ? 'text-kth-slate-900' : 'text-kth-slate-500'}`}>
-              Annual Billing <span className="text-emerald-600 text-[10px] font-extrabold ml-1">(Save 20%)</span>
-            </span>
+          </div>
+        )}
+
+        {pricingError && (
+          <div className="max-w-xl mx-auto mb-8 p-4 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 text-center">
+            {pricingError}
           </div>
         )}
 
@@ -270,12 +312,12 @@ export const PricingPage: React.FC = () => {
                 </div>
                 <div>
                   <Badge variant="emerald" className="mb-3">
-                    Employer Starter
+                    Basic
                   </Badge>
-                  <h3 className="font-display text-xl font-bold text-kth-slate-900 mb-1">Employer Starter</h3>
+                  <h3 className="font-display text-xl font-bold text-kth-slate-900 mb-1">Basic</h3>
                   <p className="text-xs text-kth-slate-500 mb-6">For growing companies hiring sustainability & patent talent.</p>
                   <div className="font-mono text-3xl font-extrabold text-kth-primary-600 mb-1">
-                    {billingCycle === 'annual' ? '₹1,199' : '₹1,499'}
+                    {isPricingLoading ? '...' : basicPrice !== null ? `₹${basicPrice.toLocaleString('en-IN')}` : 'Unavailable'}
                     <span className="text-xs font-normal text-kth-slate-500">/mo</span>
                   </div>
                   <p className="text-[11px] font-medium text-kth-slate-500 mb-6">+ 18% GST applicable at checkout</p>
@@ -297,9 +339,10 @@ export const PricingPage: React.FC = () => {
                 <Button
                   variant="primary"
                   className="w-full"
-                  onClick={() => handleSubscribe('starter', billingCycle === 'annual' ? 14388 : 1499)}
+                  disabled={isPricingLoading || basicPrice === null}
+                  onClick={() => handleSubscribe('starter', basicPrice)}
                 >
-                  Get Employer Starter
+                  Get Basic
                 </Button>
               </Card>
             )}
@@ -309,12 +352,12 @@ export const PricingPage: React.FC = () => {
               <Card className="p-8 flex flex-col justify-between">
                 <div>
                   <Badge variant="cyan" className="mb-3">
-                    Enterprise ATS
+                    Premium
                   </Badge>
-                  <h3 className="font-display text-xl font-bold text-kth-slate-900 mb-1">Enterprise Hiring</h3>
+                  <h3 className="font-display text-xl font-bold text-kth-slate-900 mb-1">Premium</h3>
                   <p className="text-xs text-kth-slate-500 mb-6">For large enterprises needing custom talent pipelines.</p>
                   <div className="font-mono text-3xl font-extrabold text-kth-slate-900 mb-1">
-                    {billingCycle === 'annual' ? '₹3,999' : '₹4,999'}
+                    {isPricingLoading ? '...' : premiumPrice !== null ? `₹${premiumPrice.toLocaleString('en-IN')}` : 'Unavailable'}
                     <span className="text-xs font-normal text-kth-slate-500">/mo</span>
                   </div>
                   <p className="text-[11px] font-medium text-kth-slate-500 mb-6">+ 18% GST applicable at checkout</p>
@@ -330,8 +373,13 @@ export const PricingPage: React.FC = () => {
                     </li>
                   </ul>
                 </div>
-                <Button variant="secondary" className="w-full" onClick={() => (window.location.href = '/contact')}>
-                  Contact Enterprise Sales
+                <Button
+                  variant="secondary"
+                  className="w-full"
+                  disabled={isPricingLoading || premiumPrice === null}
+                  onClick={() => handleSubscribe('enterprise', premiumPrice)}
+                >
+                  Get Premium
                 </Button>
               </Card>
             )}
@@ -356,18 +404,14 @@ export const PricingPage: React.FC = () => {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-bold text-kth-slate-900">{selectedPlan.name}</p>
-                  <p className="text-xs text-kth-slate-500">
-                    {selectedPlan.billingCycle === 'annual' ? 'Annual billing (save 20%)' : 'Monthly billing'}
-                  </p>
+                  <p className="text-xs text-kth-slate-500">Monthly billing</p>
                 </div>
                 <div className="font-mono text-base font-bold text-kth-slate-900 shrink-0">
                   ₹{selectedPlan.amountINR.toLocaleString()}
                 </div>
               </div>
               <div className="border-t border-kth-slate-200 pt-3 flex items-center justify-between">
-                <span className="text-xs font-bold text-kth-slate-700 uppercase">
-                  {selectedPlan.billingCycle === 'annual' ? 'Annual Total' : 'Monthly Total'}
-                </span>
+                <span className="text-xs font-bold text-kth-slate-700 uppercase">Monthly Total</span>
                 <span className="font-mono text-lg font-extrabold text-kth-primary-600">
                   ₹{selectedPlan.amountINR.toLocaleString()}
                 </span>
