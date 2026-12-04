@@ -154,7 +154,78 @@ export default async function handler(req: any, res: any) {
         return res.status(200).json({ status: 'ok', handled: true, event });
       }
 
-      // Non-actionable or informational events (e.g. payment.authorized, refund.processed)
+      if (event === 'refund.processed') {
+        const refundEntity = payload.payload?.refund?.entity;
+        const refundAmountPaise = refundEntity?.amount || 0;
+        const refundAmountInr = refundAmountPaise / 100;
+        const providerRefundId = refundEntity?.id;
+
+        // Authoritatively update database state if Supabase service role is available
+        if (process.env.SUPABASE_SERVICE_ROLE_KEY && (orderId || paymentId)) {
+          const supabase = (await import('./_serverPayment.js')).getServerSupabaseClient();
+          
+          // Look up existing order
+          const { data: dbOrder } = await supabase
+            .from('payment_orders')
+            .select('id, user_id, product_id, amount_inr')
+            .or(`provider_order_id.eq.${orderId},id.eq.${orderId}`)
+            .maybeSingle();
+
+          if (dbOrder) {
+            const isFullRefund = refundAmountInr >= dbOrder.amount_inr || !refundAmountInr;
+            
+            // If full refund, transition order status to 'refunded'
+            if (isFullRefund) {
+              await supabase
+                .from('payment_orders')
+                .update({
+                  status: 'refunded',
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('id', dbOrder.id);
+
+              // Invalidate purchase entitlement
+              if (dbOrder.user_id && dbOrder.product_id) {
+                await supabase
+                  .from('user_purchases')
+                  .update({
+                    is_revoked: true,
+                    revocation_reason: `Refund processed by gateway (${providerRefundId || 'Razorpay'})`,
+                    revoked_at: new Date().toISOString(),
+                  })
+                  .eq('user_id', dbOrder.user_id)
+                  .eq('product_id', dbOrder.product_id);
+              }
+            }
+
+            // Record or update payment_refunds ledger
+            try {
+              await supabase.from('payment_refunds').insert({
+                refund_number: `ref_wh_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+                order_id: dbOrder.id,
+                provider_order_id: orderId || '',
+                provider_payment_id: paymentId || '',
+                provider_refund_id: providerRefundId || null,
+                user_id: dbOrder.user_id,
+                amount_inr: refundAmountInr || dbOrder.amount_inr,
+                currency: 'INR',
+                refund_type: isFullRefund ? 'full' : 'partial',
+                status: 'processed',
+                reason: 'Webhook refund.processed event',
+                gateway_response: refundEntity || {},
+                processed_at: new Date().toISOString(),
+              });
+            } catch (err) {
+              // Ignore duplicate refund insert if already logged
+            }
+          }
+        }
+
+        await completeWebhookEvent(eventId, 'processed', claimResult.leaseToken, undefined, orderId);
+        return res.status(200).json({ status: 'ok', handled: true, event, refundId: providerRefundId });
+      }
+
+      // Non-actionable or informational events (e.g. payment.authorized)
       // Acknowledge cleanly with 200 so Razorpay does not endlessly retry non-actionable webhooks
       await completeWebhookEvent(eventId, 'processed', claimResult.leaseToken, undefined, orderId);
       return res.status(200).json({ status: 'ok', handled: false, event, message: 'Event acknowledged' });

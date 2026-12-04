@@ -1,4 +1,5 @@
 import Razorpay from 'razorpay';
+import adminPricingHandler from './_adminPricing.js';
 import {
   getAuthoritativeItemFromDb,
   saveStoredOrder,
@@ -34,6 +35,9 @@ async function parseBody(req: any) {
 }
 
 export default async function handler(req: any, res: any) {
+  if (req.query?.action === 'admin-pricing') {
+    return adminPricingHandler(req, res);
+  }
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }

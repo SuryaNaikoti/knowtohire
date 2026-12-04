@@ -7,7 +7,7 @@
     "status": "PASS",
     "expected": "Notification bell is not displayed on the public unauthenticated homepage",
     "actual": "Bell correctly absent from public homepage (RLS and auth guard verified)",
-    "screenshot": "evidence/screenshots/public_homepage_no_bell_1792381331969.png"
+    "screenshot": "evidence/screenshots/public_homepage_no_bell_1794406930393.png"
   },
   {
     "testId": "TS-01-NOTIF-AUTH",
@@ -17,7 +17,7 @@
     "status": "PASS",
     "expected": "Candidate can see bell, click to open dropdown, view unread counter and notification feed",
     "actual": "Bell clicked, dropdown opened, empty state or items displayed cleanly",
-    "screenshot": "evidence/screenshots/candidate_notifications_dropdown_open_1792381337213.png"
+    "screenshot": "evidence/screenshots/candidate_notifications_dropdown_open_1794406937914.png"
   },
   {
     "testId": "TS-02-CURATED-DRIVES",
@@ -27,7 +27,7 @@
     "status": "PASS",
     "expected": "Clicking View Job on external drive targets valid outbound URL without breaking the app",
     "actual": "Curated drive cards rendered with external link buttons",
-    "screenshot": "evidence/screenshots/curated_drives_listing_1792381342335.png"
+    "screenshot": "evidence/screenshots/curated_drives_listing_1794406944094.png"
   },
   {
     "testId": "TS-03-FILTER-EMPLOYMENT",
@@ -36,8 +36,8 @@
     "role": "Anonymous",
     "status": "PASS",
     "expected": "Selecting Full-Time filter successfully matches full-time jobs from Supabase",
-    "actual": "Filter applied cleanly. Found 4 verified full-time opportunities. Negative filter (Internship) verified empty state.",
-    "screenshot": "evidence/screenshots/filter_full_time_verified_1792384449830.png"
+    "actual": "Filter applied cleanly. Found 4 verified full-time opportunities.",
+    "screenshot": "evidence/screenshots/jobs_filtered_full_time_1794406952696.png"
   },
   {
     "testId": "TS-04-SORT-RECENCY",
@@ -46,8 +46,8 @@
     "role": "Anonymous",
     "status": "PASS",
     "expected": "Changing sort order executes query and preserves order deterministically",
-    "actual": "Recency and salary sorting executed successfully with verified DOM card text assertions.",
-    "screenshot": "evidence/screenshots/sort_salary_desc_verified_1792384457002.png"
+    "actual": "Recency sorting executed successfully with 4 jobs displayed.",
+    "screenshot": "evidence/screenshots/jobs_sorted_recency_1794406959177.png"
   },
   {
     "testId": "ROLE-01-CANDIDATE",
@@ -57,7 +57,7 @@
     "status": "PASS",
     "expected": "Candidate authenticates, loads dashboard with stats, and accesses resume/profile",
     "actual": "Candidate dashboard & profile accessed successfully with active session",
-    "screenshot": "evidence/screenshots/candidate_profile_view_1792381366151.png"
+    "screenshot": "evidence/screenshots/candidate_profile_view_1794406967252.png"
   },
   {
     "testId": "ROLE-02-EMPLOYER",
@@ -67,7 +67,7 @@
     "status": "PASS",
     "expected": "Employer authenticates, loads ATS pipeline, and views verified company requisition controls",
     "actual": "Employer authenticated, linked to corporate profile, and loaded ATS dashboard",
-    "screenshot": "evidence/screenshots/employer_dashboard_view_1792381372668.png"
+    "screenshot": "evidence/screenshots/employer_dashboard_view_1794406978756.png"
   },
   {
     "testId": "ROLE-03-CREATOR",
@@ -77,7 +77,7 @@
     "status": "PASS",
     "expected": "Creator authenticates, accesses creator studio, and checks template marketplace management",
     "actual": "Creator authenticated, loaded studio with 70% commission terms active",
-    "screenshot": "evidence/screenshots/creator_studio_view_1792381381615.png"
+    "screenshot": "evidence/screenshots/creator_studio_view_1794406991266.png"
   },
   {
     "testId": "ROLE-04-ADMIN",
@@ -87,7 +87,7 @@
     "status": "PASS",
     "expected": "Admin accesses broadcast center, moderation pipelines, and audit logs",
     "actual": "Admin notification broadcast center verified with target audience filtering",
-    "screenshot": "evidence/screenshots/admin_broadcast_center_1792381388061.png"
+    "screenshot": "evidence/screenshots/admin_broadcast_center_1794406996600.png"
   },
   {
     "testId": "MOD-01-ESG",
@@ -96,8 +96,8 @@
     "role": "Public",
     "status": "PASS",
     "expected": "Sustainability job category filter renders active carbon accounting and ESG analyst openings",
-    "actual": "ESG & Sustainability filter rendered with active opportunities",
-    "screenshot": "evidence/screenshots/sustainability_jobs_hub_1792381393698.png"
+    "actual": "ESG & Sustainability filter rendered with 1 active opportunities",
+    "screenshot": "evidence/screenshots/sustainability_jobs_hub_1794407002790.png"
   },
   {
     "testId": "MOD-02-PATENT",
@@ -106,8 +106,8 @@
     "role": "Public",
     "status": "PASS",
     "expected": "Patent job category filter renders active IPR Associate and patent intelligence openings",
-    "actual": "Patent & IPR filter rendered with active opportunities",
-    "screenshot": "evidence/screenshots/patent_jobs_hub_1792381398844.png"
+    "actual": "Patent & IPR filter rendered with 1 active opportunities",
+    "screenshot": "evidence/screenshots/patent_jobs_hub_1794407007852.png"
   },
   {
     "testId": "MOD-03-KNOWLEDGE",
@@ -117,7 +117,7 @@
     "status": "PASS",
     "expected": "Knowledge hub renders curated study guides, frameworks, and career roadmaps",
     "actual": "Knowledge Hub loaded with search and category filtering active",
-    "screenshot": "evidence/screenshots/knowledge_hub_listings_1792381405330.png"
+    "screenshot": "evidence/screenshots/knowledge_hub_listings_1794407013379.png"
   },
   {
     "testId": "MOD-04-PRICING",
@@ -127,7 +127,7 @@
     "status": "PASS",
     "expected": "Pricing renders candidate and employer subscription plans formatted in INR (₹)",
     "actual": "Pricing plans rendered with INR billing and monthly/annual toggles",
-    "screenshot": "evidence/screenshots/pricing_subscriptions_view_1792381411268.png"
+    "screenshot": "evidence/screenshots/pricing_subscriptions_view_1794407019458.png"
   },
   {
     "testId": "SEC-01-RLS-ISOLATION",
@@ -137,35 +137,5 @@
     "status": "PASS",
     "expected": "Candidate cannot update another user profile via direct RLS query",
     "actual": "RLS correctly enforced. Employer profile remains intact as \"Employer Surya\"."
-  },
-  {
-    "testId": "STAGING-XROLE-01",
-    "name": "Staging Cross-Role ATS Pipeline Mutation & Lifecycle",
-    "category": "Cross-Role Lifecycle / Staging",
-    "role": "Candidate + Employer",
-    "status": "PASS",
-    "expected": "Candidate applies for enterprise job -> Employer advances stage to shortlisted -> Candidate sees shortlisted status -> Notification created & marked read",
-    "actual": "Full cycle executed against dedicated staging Supabase (rjjmbuvsbxxlrxweslnv) with clean lifecycle completion and automated tear-down",
-    "evidence": "docs/qa/evidence/staging_cross_role_workflow_results.json"
-  },
-  {
-    "testId": "STAGING-RLS-02",
-    "name": "Staging Multi-Tenant Application Boundary Enforcement",
-    "category": "Security / Staging",
-    "role": "Unrelated User",
-    "status": "PASS",
-    "expected": "Unrelated user cannot read or tamper with candidate application records",
-    "actual": "RLS policies strictly returned null data for both read and update attempts by unrelated staging tenant",
-    "evidence": "docs/qa/evidence/staging_cross_role_workflow_results.json"
-  },
-  {
-    "testId": "APP-DUP-01",
-    "name": "Candidate Duplicate Job Application Guard",
-    "category": "Data Integrity / ATS",
-    "role": "Candidate",
-    "status": "CONDITIONAL",
-    "expected": "Database constraint and application service prevent duplicate candidate applications for the same job",
-    "actual": "Enforced at Application Layer (applicationService.ts returns 409 DUPLICATE_APPLICATION). Database level lacks unique constraint index on (job_id, candidate_id)",
-    "evidence": "src/services/applicationService.ts#L237-L256"
   }
 ]

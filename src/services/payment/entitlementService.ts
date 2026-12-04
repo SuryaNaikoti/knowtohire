@@ -95,12 +95,16 @@ export const entitlementService = {
 
         const { data, error } = await supabase
           .from('user_purchases')
-          .select('id')
+          .select('id, is_revoked')
           .eq('user_id', effectiveUserId)
           .in('product_id', productIdsToCheck)
           .maybeSingle();
 
         if (!error && data) {
+          // If explicitly marked as revoked due to refund, deny access immediately
+          if ((data as any).is_revoked === true) {
+            return false;
+          }
           return true;
         }
       } catch {

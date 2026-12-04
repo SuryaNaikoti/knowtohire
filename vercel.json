@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/api/admin-pricing",
+      "destination": "/api/create-order?action=admin-pricing"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

@@ -19,7 +19,7 @@ import {
   saveStoredOrder,
   getStoredOrder,
 } from '../api/_serverPayment.js';
-import adminPricingHandler, { pricingAuditMemory } from '../api/admin-pricing.js';
+import adminPricingHandler, { pricingAuditMemory } from '../api/_adminPricing.js';
 
 let passed = 0;
 let failed = 0;
