@@ -1,5 +1,7 @@
 # KnowToHire — Climate & ESG Talent Intelligence Platform
 
+> **Deployment Workflow:** Pushes to `main` automatically trigger production builds and deployments on Vercel (`https://www.knowtohire.com`).
+
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.4-blue.svg)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-18.3-61dafb.svg)](https://reactjs.org/)
 [![Vite](https://img.shields.io/badge/Vite-5.2-646cff.svg)](https://vitejs.dev/)
