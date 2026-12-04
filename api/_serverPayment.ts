@@ -220,6 +220,57 @@ export const CANONICAL_CATALOG: Record<string, CatalogItem> = {
   },
 };
 
+export const pricingCatalogMemory = globalThis.__kth_pricing_catalog || (globalThis.__kth_pricing_catalog = new Map<string, CatalogItem>());
+
+/**
+ * Authoritatively resolves an item's current price from the `pricing_catalog` database table.
+ * Fails closed if the database is unavailable or the item is not found/inactive.
+ * Never falls back to hardcoded prices or client-submitted amounts.
+ */
+export async function getAuthoritativeItemFromDb(
+  itemId: string,
+  _itemType?: string
+): Promise<{ status: 'ok' | 'not_found' | 'db_unavailable'; item?: CatalogItem; error?: string }> {
+  if (!itemId) return { status: 'not_found', error: 'Missing itemId' };
+
+  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    try {
+      const supabase = getServerSupabaseClient();
+      const { data, error } = await supabase
+        .from('pricing_catalog')
+        .select('item_id, item_type, title, price_inr, is_free, is_active')
+        .eq('item_id', itemId)
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (error) {
+        return { status: 'db_unavailable', error: `Pricing database error: ${error.message}` };
+      }
+      if (!data) {
+        return { status: 'not_found', error: `Pricing record not found or inactive for item: ${itemId}` };
+      }
+      return {
+        status: 'ok',
+        item: {
+          id: data.item_id,
+          type: data.item_type,
+          title: data.title,
+          priceINR: data.is_free ? 0 : Number(data.price_inr),
+          isFree: Boolean(data.is_free),
+        },
+      };
+    } catch (err: any) {
+      return { status: 'db_unavailable', error: err?.message || 'Pricing database unavailable' };
+    }
+  }
+
+  const memItem = pricingCatalogMemory.get(itemId);
+  if (!memItem) {
+    return { status: 'not_found', error: `Pricing record not found for item: ${itemId}` };
+  }
+  return { status: 'ok', item: memItem };
+}
+
 export function getAuthoritativeItem(itemId: string, _itemType?: string): CatalogItem | null {
   if (!itemId) return null;
   const canonical = CANONICAL_CATALOG[itemId];
@@ -1231,4 +1282,292 @@ export async function recordFailedPayment(
       console.error('[ServerPayment] Failed to persist failed payment status:', err?.message || err);
     }
   }
+}
+
+
+/**
+ * ====================================================================
+ * AUTOMATED REFUND MANAGEMENT FUNCTIONS
+ * ====================================================================
+ */
+
+export interface ProcessRefundParams {
+  orderId: string;
+  paymentId: string;
+  amountInr: number;
+  reason: string;
+  adminId?: string;
+  adminEmail?: string;
+  refundType?: 'full' | 'partial';
+  isLiveSubmission?: boolean;
+}
+
+export interface RefundResult {
+  success: boolean;
+  refundId?: string;
+  providerRefundId?: string;
+  amountInr?: number;
+  status: 'pending' | 'processed' | 'failed';
+  error?: string;
+  isPartial?: boolean;
+}
+
+export const globalRefunds = globalThis.__kth_refunds || (globalThis.__kth_refunds = new Map<string, any>());
+export const pendingRefundReservations = globalThis.__kth_pending_refund_reservations || (globalThis.__kth_pending_refund_reservations = new Map<string, number>());
+
+/**
+ * Executes a verified refund against Razorpay (or simulation in test mode)
+ * and authoritatively updates database ledger & purchase entitlements.
+ * Implements strict integer-paise cumulative balance validation with reservation locking.
+ */
+export async function executeAuthoritativeRefund(params: ProcessRefundParams): Promise<RefundResult> {
+  const {
+    orderId,
+    paymentId,
+    amountInr,
+    reason,
+    adminId,
+    adminEmail,
+    refundType = 'full',
+    isLiveSubmission = false,
+  } = params;
+
+  if (!orderId || !paymentId) {
+    return { success: false, status: 'failed', error: 'Missing orderId or paymentId' };
+  }
+
+  if (!amountInr || amountInr <= 0) {
+    return { success: false, status: 'failed', error: 'Refund amount must be greater than 0' };
+  }
+
+  const persistentOrder = await loadPersistentPaymentOrder(orderId, paymentId);
+  const totalCapturedAmount = persistentOrder?.amount_inr || 0;
+
+  // Convert to integer paise for absolute precision
+  const capturedPaise = Math.round(totalCapturedAmount * 100);
+  const requestedPaise = Math.round(amountInr * 100);
+
+  // 1. Calculate Cumulative Existing Refunds & Active Pending Reservations
+  let confirmedRefundedPaise = 0;
+
+  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    try {
+      const supabase = getServerSupabaseClient();
+      const { data: pastRefunds } = await supabase
+        .from('payment_refunds')
+        .select('amount_inr, status')
+        .or(`provider_order_id.eq.${orderId},provider_payment_id.eq.${paymentId}`);
+
+      if (pastRefunds && pastRefunds.length > 0) {
+        for (const pr of pastRefunds) {
+          // Count processed/completed and pending records; exclude failed/cancelled
+          if (pr.status === 'processed' || pr.status === 'completed' || pr.status === 'pending') {
+            confirmedRefundedPaise += Math.round(Number(pr.amount_inr || 0) * 100);
+          }
+        }
+      }
+    } catch {
+      // Fall through to memory calculation
+    }
+  }
+
+  // Also include in-memory refunds
+  for (const ref of globalRefunds.values()) {
+    if ((ref.orderId === orderId || ref.paymentId === paymentId) && ref.status === 'processed') {
+      // Avoid double counting if already counted from DB
+      if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        confirmedRefundedPaise += Math.round(Number(ref.amountInr || 0) * 100);
+      }
+    }
+  }
+
+  // Add currently reserved pending amount for this order
+  const pendingReservationPaise = pendingRefundReservations.get(orderId) || 0;
+  const totalAllocatedPaise = confirmedRefundedPaise + pendingReservationPaise;
+  const remainingRefundablePaise = Math.max(0, capturedPaise - totalAllocatedPaise);
+
+  if (capturedPaise > 0 && requestedPaise > remainingRefundablePaise) {
+    const remainingINR = (remainingRefundablePaise / 100).toFixed(2);
+    return {
+      success: false,
+      status: 'failed',
+      error: `Refund amount (₹${amountInr}) exceeds remaining unrefunded balance (₹${remainingINR}). Captured: ₹${totalCapturedAmount}, Allocated: ₹${(totalAllocatedPaise / 100).toFixed(2)}.`,
+    };
+  }
+
+  // Atomically reserve the requested amount before calling gateway
+  pendingRefundReservations.set(orderId, pendingReservationPaise + requestedPaise);
+
+  // Generate Internal Refund Identifier
+  const refundNumber = `ref_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  let providerRefundId: string | null = null;
+  let gatewayResponse: any = {};
+  let refundSucceeded = false;
+
+  try {
+    // If live submission requested with live keys, execute via Razorpay SDK
+    if (isLiveSubmission && process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
+      try {
+        const Razorpay = (await import('razorpay')).default;
+        const rzp = new Razorpay({
+          key_id: process.env.RAZORPAY_KEY_ID,
+          key_secret: process.env.RAZORPAY_KEY_SECRET,
+        });
+
+        const rzpRefund = await (rzp.payments as any).refund(paymentId, {
+          amount: requestedPaise,
+          notes: {
+            reason: reason || 'Customer requested refund',
+            adminId: adminId || 'platform_admin',
+            orderId,
+          },
+        });
+
+        providerRefundId = rzpRefund?.id || null;
+        gatewayResponse = rzpRefund || {};
+        refundSucceeded = true;
+      } catch (rzpErr: any) {
+        console.error('[Refund] Razorpay API refund error:', rzpErr);
+        return {
+          success: false,
+          status: 'failed',
+          error: rzpErr?.error?.description || rzpErr?.message || 'Razorpay refund API call failed',
+        };
+      }
+    } else {
+      // Test mode / Simulation
+      providerRefundId = `rfnd_test_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      gatewayResponse = {
+        id: providerRefundId,
+        entity: 'refund',
+        amount: requestedPaise,
+        currency: 'INR',
+        payment_id: paymentId,
+        status: 'processed',
+        speed_processed: 'normal',
+      };
+      refundSucceeded = true;
+    }
+  } finally {
+    // Release the temporary in-flight reservation
+    const currentRes = pendingRefundReservations.get(orderId) || 0;
+    const updatedRes = Math.max(0, currentRes - requestedPaise);
+    if (updatedRes === 0) {
+      pendingRefundReservations.delete(orderId);
+    } else {
+      pendingRefundReservations.set(orderId, updatedRes);
+    }
+  }
+
+  if (!refundSucceeded) {
+    return {
+      success: false,
+      status: 'failed',
+      error: 'Gateway refund execution was not completed.',
+    };
+  }
+
+  const isFullRefund = refundType === 'full' || (capturedPaise > 0 && (confirmedRefundedPaise + requestedPaise) >= capturedPaise);
+
+  // 1. Record In-Memory Refund
+  globalRefunds.set(refundNumber, {
+    refundNumber,
+    orderId,
+    paymentId,
+    amountInr,
+    reason,
+    adminId,
+    adminEmail,
+    providerRefundId,
+    status: 'processed',
+    refundType: isFullRefund ? 'full' : 'partial',
+    createdAt: new Date().toISOString(),
+  });
+
+  // 2. Persist to Database if Supabase is available
+  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    try {
+      const supabase = getServerSupabaseClient();
+
+      // Look up true database order ID (UUID)
+      const { data: dbOrder } = await supabase
+        .from('payment_orders')
+        .select('id, user_id, product_id, product_type')
+        .or(`provider_order_id.eq.${orderId},id.eq.${orderId}`)
+        .maybeSingle();
+
+      const orderDbId = dbOrder?.id;
+      const targetUserId = dbOrder?.user_id || persistentOrder?.user_id;
+
+      if (orderDbId) {
+        // Insert into payment_refunds
+        const { data: refundRow, error: refundInsertErr } = await supabase
+          .from('payment_refunds')
+          .insert({
+            refund_number: refundNumber,
+            order_id: orderDbId,
+            provider_order_id: orderId,
+            provider_payment_id: paymentId,
+            provider_refund_id: providerRefundId,
+            user_id: targetUserId,
+            amount_inr: amountInr,
+            currency: 'INR',
+            refund_type: isFullRefund ? 'full' : 'partial',
+            status: 'processed',
+            reason: reason || 'Customer requested refund',
+            initiated_by: adminId,
+            gateway_response: gatewayResponse,
+            processed_at: new Date().toISOString(),
+          })
+          .select('id')
+          .maybeSingle();
+
+        if (refundInsertErr) {
+          console.warn('[Refund] Note: payment_refunds table insert skipped or unavailable:', refundInsertErr.message);
+        }
+
+        // If Full Refund: Update payment_orders status to 'refunded'
+        if (isFullRefund) {
+          await supabase
+            .from('payment_orders')
+            .update({
+              status: 'refunded',
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', orderDbId);
+
+          // Revoke digital entitlement in user_purchases
+          if (targetUserId && dbOrder?.product_id) {
+            await supabase
+              .from('user_purchases')
+              .update({
+                is_revoked: true,
+                revocation_reason: `Refund processed: ${reason}`,
+                revoked_at: new Date().toISOString(),
+                refund_id: refundRow?.id || null,
+              })
+              .eq('user_id', targetUserId)
+              .eq('product_id', dbOrder.product_id);
+          }
+        }
+      }
+    } catch (dbErr: any) {
+      console.error('[Refund] Exception recording database refund:', dbErr);
+    }
+  }
+
+  // 3. Invalidate Memory Entitlements if Full Refund
+  if (isFullRefund && persistentOrder?.user_id && persistentOrder?.item_id) {
+    const memoryKey = `${persistentOrder.user_id}:${persistentOrder.item_id}`;
+    serverEntitlements.delete(memoryKey);
+  }
+
+  return {
+    success: true,
+    refundId: refundNumber,
+    providerRefundId,
+    amountInr,
+    status: 'processed',
+    isPartial: !isFullRefund,
+  };
 }

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Dialog } from '@/components/ui/Dialog';
 import { useAuth } from '@/context/AuthContext';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import {
   adminSettingsService,
   MasterAdminSettings,
@@ -23,9 +24,11 @@ import {
   Loader2,
   ShieldCheck,
   Globe,
+  RotateCcw,
+  IndianRupee,
 } from 'lucide-react';
 
-type TabKey = 'profile' | 'platform' | 'governance' | 'security' | 'notifications' | 'creator';
+type TabKey = 'profile' | 'platform' | 'governance' | 'security' | 'notifications' | 'creator' | 'pricing' | 'refunds';
 
 export interface AdminSettingsPageProps {
   onNavigate?: (path: string) => void;
@@ -279,12 +282,283 @@ export const AdminSettingsPage: React.FC<AdminSettingsPageProps> = ({ onNavigate
               <ShieldCheck className="w-4 h-4" />
               <span>Creator Monetization</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('pricing')}
+              className={`w-full flex items-center gap-2.5 px-4 py-3 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+                activeTab === 'pricing'
+                  ? 'bg-kth-slate-900 text-white shadow-xs'
+                  : 'bg-white text-kth-slate-600 hover:bg-kth-slate-50 border border-kth-slate-200'
+              }`}
+            >
+              <IndianRupee className="w-4 h-4" />
+              <span>Pricing Management</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('refunds')}
+              className={`w-full flex items-center gap-2.5 px-4 py-3 rounded-xl text-xs font-bold transition-all text-left cursor-pointer ${
+                activeTab === 'refunds'
+                  ? 'bg-kth-slate-900 text-white shadow-xs'
+                  : 'bg-white text-kth-slate-600 hover:bg-kth-slate-50 border border-kth-slate-200'
+              }`}
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Refund Management</span>
+            </button>
           </div>
 
           {/* Active Settings Panel */}
           <div className="md:col-span-9">
             <Card className="p-6 bg-white border-kth-slate-200">
-              {/* 1. ADMIN PROFILE TAB */}
+              {/* PRICING MANAGEMENT TAB */}
+              {activeTab === 'pricing' && (
+                <div className="space-y-6">
+                  <div>
+                    <h3 className="text-base font-extrabold text-kth-slate-900">Pricing Management (INR)</h3>
+                    <p className="text-xs text-kth-slate-500">
+                      Manage employer subscription plan prices and Knowledge Hub resource/template pricing. All changes are audited and apply to future checkouts only.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-xs font-bold text-kth-slate-700 block mb-1">Catalog Item ID</label>
+                      <Select
+                        id="admin-pricing-item-id"
+                        options={[
+                          { value: 'sub_starter_monthly', label: 'Employer Basic Subscription (sub_starter_monthly)' },
+                          { value: 'sub_enterprise_monthly', label: 'Employer Premium Subscription (sub_enterprise_monthly)' },
+                          { value: 'tmpl-1', label: 'ATS Resume Template — ESG (tmpl-1)' },
+                          { value: 'tmpl-2', label: 'EIA Consultancy Agreement (tmpl-2)' },
+                          { value: 'tmpl-3', label: 'ESG Compliance Audit Checklist (tmpl-3)' },
+                          { value: 'tmpl-4', label: 'Patent Research Contract (tmpl-4)' },
+                          { value: 'res-tech-1', label: 'Kubernetes Infrastructure Blueprint (res-tech-1)' },
+                          { value: 'res-tech-2', label: 'Terraform & AWS IaC Handbook (res-tech-2)' },
+                          { value: 'res-tech-3', label: 'Enterprise Microservices Design (res-tech-3)' },
+                        ]}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-kth-slate-700 block mb-1">Billing Status</label>
+                      <Select
+                        id="admin-pricing-is-free"
+                        options={[
+                          { value: 'paid', label: 'Paid (Chargeable in INR)' },
+                          { value: 'free', label: 'Free (₹0 — No Checkout)' },
+                        ]}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-xs font-bold text-kth-slate-700 block mb-1">New Price (INR ₹)</label>
+                      <Input type="number" min="0" step="1" placeholder="e.g. 199" id="admin-pricing-amount" />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-kth-slate-700 block mb-1">Audit Reason</label>
+                      <Input placeholder="e.g. Standardize Knowledge Hub pricing to ₹199" id="admin-pricing-reason" />
+                    </div>
+                  </div>
+
+                  <div className="pt-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<IndianRupee className="w-4 h-4" />}
+                      onClick={() => {
+                        const itemId = (document.getElementById('admin-pricing-item-id') as HTMLSelectElement)?.value;
+                        const statusVal = (document.getElementById('admin-pricing-is-free') as HTMLSelectElement)?.value;
+                        const amountVal = parseFloat((document.getElementById('admin-pricing-amount') as HTMLInputElement)?.value || '0');
+                        const reasonVal = (document.getElementById('admin-pricing-reason') as HTMLInputElement)?.value || '';
+                        const isFree = statusVal === 'free';
+
+                        if (!itemId || (!isFree && (isNaN(amountVal) || amountVal <= 0))) {
+                          alert('Please enter a valid positive INR amount for paid items.');
+                          return;
+                        }
+
+                        if (confirm(`Update pricing for ${itemId} to ${isFree ? 'FREE (₹0)' : `₹${amountVal}`}? Historical purchases will not be affected.`)) {
+                          (async () => {
+                            try {
+                              let token: string | undefined;
+                              if (isSupabaseConfigured()) {
+                                const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+                                if (sessionErr || !sessionData?.session) {
+                                  alert('Administrative session expired or missing. Please sign in again.');
+                                  return;
+                                }
+                                token = sessionData.session.access_token;
+                              }
+                              const res = await fetch('/api/admin-pricing', {
+                                method: 'POST',
+                                headers: {
+                                  'Content-Type': 'application/json',
+                                  ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                                },
+                                body: JSON.stringify({
+                                  itemId,
+                                  priceInr: isFree ? 0 : amountVal,
+                                  isFree,
+                                  reason: reasonVal.trim(),
+                                }),
+                              });
+                              const json = await res.json();
+                              if (res.ok && json.success) {
+                                alert(`Pricing updated for ${itemId}: ${json.item?.is_free ? 'FREE' : `₹${json.item?.price_inr}`}`);
+                              } else {
+                                alert(`Pricing update failed: ${json.error || 'Server error'}`);
+                              }
+                            } catch (err: any) {
+                              alert(`Request error: ${err?.message || 'Network error'}`);
+                            }
+                          })();
+                        }
+                      }}
+                    >
+                      Save Pricing Update
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* 7. REFUND MANAGEMENT TAB */}
+              {activeTab === 'refunds' && (
+                <div className="space-y-6">
+                  <div>
+                    <h3 className="text-base font-extrabold text-kth-slate-900">Automated Refund Management</h3>
+                    <p className="text-xs text-kth-slate-500">
+                      Process authorized full or partial customer refunds against live or test Razorpay orders with automatic entitlement revocation.
+                    </p>
+                  </div>
+
+                  <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-1 text-xs">
+                    <span className="font-bold text-amber-900 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-600" /> Administrative Refund Safety Policy
+                    </span>
+                    <p className="text-amber-800">
+                      Refunds are submitted directly through the serverless refund endpoint. Full refunds automatically mark the associated customer purchase entitlement as revoked and transition order status to &quot;refunded&quot;. Partial refunds follow configured business rules.
+                    </p>
+                  </div>
+
+                  <div className="space-y-4 pt-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="text-xs font-bold text-kth-slate-700 block mb-1">Razorpay Order ID</label>
+                        <Input
+                          placeholder="order_xxxxxxxxxxxxxx"
+                          id="admin-refund-order-id"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-bold text-kth-slate-700 block mb-1">Razorpay Payment ID</label>
+                        <Input
+                          placeholder="pay_xxxxxxxxxxxxxx"
+                          id="admin-refund-payment-id"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="text-xs font-bold text-kth-slate-700 block mb-1">Refund Amount (INR)</label>
+                        <Input
+                          type="number"
+                          placeholder="e.g. 499"
+                          id="admin-refund-amount"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-bold text-kth-slate-700 block mb-1">Refund Type</label>
+                        <Select
+                          options={[
+                            { value: 'full', label: 'Full Refund (Revokes Entitlement)' },
+                            { value: 'partial', label: 'Partial Refund (Preserves Access)' },
+                          ]}
+                          id="admin-refund-type"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-kth-slate-700 block mb-1">Mandatory Audit Reason</label>
+                      <Input
+                        placeholder="e.g. Accidental duplicate charge requested by customer"
+                        id="admin-refund-reason"
+                      />
+                    </div>
+
+                    <div className="pt-2">
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        leftIcon={<RotateCcw className="w-4 h-4" />}
+                        onClick={() => {
+                          const orderIdInput = (document.getElementById('admin-refund-order-id') as HTMLInputElement)?.value;
+                          const paymentIdInput = (document.getElementById('admin-refund-payment-id') as HTMLInputElement)?.value;
+                          const amountInput = parseFloat((document.getElementById('admin-refund-amount') as HTMLInputElement)?.value || '0');
+                          const reasonInput = (document.getElementById('admin-refund-reason') as HTMLInputElement)?.value;
+                          const typeInput = (document.getElementById('admin-refund-type') as HTMLSelectElement)?.value;
+
+                          if (!orderIdInput || !paymentIdInput || !amountInput || !reasonInput) {
+                            alert('Please fill all mandatory refund fields before submitting.');
+                            return;
+                          }
+
+                          if (confirm(`Authorize ₹${amountInput} refund for Order ${orderIdInput}? This will immediately process the reversal.`)) {
+                            (async () => {
+                              try {
+                                let token: string | undefined;
+                                if (isSupabaseConfigured()) {
+                                  const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+                                  if (sessionErr || !sessionData?.session) {
+                                    alert('Administrative session expired or missing. Please sign in again.');
+                                    return;
+                                  }
+                                  token = sessionData.session.access_token;
+                                }
+
+                                const headers: Record<string, string> = {
+                                  'Content-Type': 'application/json',
+                                };
+                                if (token) {
+                                  headers['Authorization'] = `Bearer ${token}`;
+                                }
+
+                                const res = await fetch('/api/refund-payment', {
+                                  method: 'POST',
+                                  headers,
+                                  body: JSON.stringify({
+                                    orderId: orderIdInput.trim(),
+                                    paymentId: paymentIdInput.trim(),
+                                    amountInr: amountInput,
+                                    reason: reasonInput.trim(),
+                                    isPartial: typeInput === 'partial',
+                                  }),
+                                });
+
+                                const json = await res.json();
+                                if (res.ok && json.success) {
+                                  alert(`Refund successfully processed! Refund ID: ${json.refund?.refundId}`);
+                                } else {
+                                  alert(`Refund failed: ${json.error || 'Server error'}`);
+                                }
+                              } catch (err: any) {
+                                alert(`Request error: ${err?.message || 'Network error'}`);
+                              }
+                            })();
+                          }
+                        }}
+                      >
+                        Authorize &amp; Submit Refund
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
               {activeTab === 'profile' && (
                 <div className="space-y-6">
                   <div>

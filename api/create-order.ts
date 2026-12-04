@@ -1,6 +1,6 @@
 import Razorpay from 'razorpay';
 import {
-  getAuthoritativeItem,
+  getAuthoritativeItemFromDb,
   saveStoredOrder,
   createDurablePaymentOrder,
   getServerSupabaseClient,
@@ -51,28 +51,35 @@ export default async function handler(req: any, res: any) {
     const body: any = await parseBody(req);
     const { itemId, itemType, receipt, notes, userId, userEmail, userName, companyId } = body;
 
-    // --- SERVER-AUTHORITATIVE PRICING ---
-    let authoritativeAmountINR: number | null = null;
-    let productTitle = 'KnowToHire Purchase';
-    const catalogItem = itemId ? getAuthoritativeItem(itemId, itemType) : null;
-
-    if (catalogItem) {
-      authoritativeAmountINR = catalogItem.priceINR;
-      productTitle = catalogItem.title;
+    // --- SERVER-AUTHORITATIVE PRICING (DB-DRIVEN, FAIL-CLOSED) ---
+    if (!itemId) {
+      return res.status(400).json({ error: 'Missing required parameter: itemId.' });
     }
 
-    if (authoritativeAmountINR === null) {
-      const clientAmountPaise = Math.round(Number(body.amount));
-      if (clientAmountPaise && !isNaN(clientAmountPaise) && clientAmountPaise >= 100) {
-        authoritativeAmountINR = clientAmountPaise / 100;
-      }
-    }
-
-    if (authoritativeAmountINR === null || authoritativeAmountINR <= 0) {
-      return res.status(400).json({
-        error: 'Invalid order item or amount. Paid purchases must be at least ₹1.00.',
+    const pricingRes = await getAuthoritativeItemFromDb(itemId, itemType);
+    if (pricingRes.status === 'db_unavailable') {
+      return res.status(503).json({
+        error: pricingRes.error || 'Pricing service unavailable. Order creation aborted.',
+        code: 'PRICING_UNAVAILABLE',
       });
     }
+    if (pricingRes.status === 'not_found' || !pricingRes.item) {
+      return res.status(404).json({
+        error: pricingRes.error || 'Product pricing not found. Order creation aborted.',
+        code: 'PRICING_NOT_FOUND',
+      });
+    }
+
+    const catalogItem = pricingRes.item;
+    if (catalogItem.isFree || catalogItem.priceINR <= 0) {
+      return res.status(400).json({
+        error: 'This resource is marked as free and does not require paid checkout.',
+        code: 'FREE_RESOURCE',
+      });
+    }
+
+    const authoritativeAmountINR = catalogItem.priceINR;
+    const productTitle = catalogItem.title;
 
     const amountInPaise = Math.round(authoritativeAmountINR * 100);
 
